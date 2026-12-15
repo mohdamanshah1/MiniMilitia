@@ -1,0 +1,2 @@
+C:\Users\Aman\Documents\MiniMilitiaController\bin\lock\MiniMilitiaController.pdb
+C:\Users\Aman\Documents\MiniMilitiaController\bin\lock\MiniMilitiaController.exe

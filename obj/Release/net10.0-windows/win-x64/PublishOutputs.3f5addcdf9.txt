@@ -1,0 +1,2 @@
+C:\Users\Aman\Documents\MiniMilitiaController\bin\movement\MiniMilitiaController.pdb
+C:\Users\Aman\Documents\MiniMilitiaController\bin\movement\MiniMilitiaController.exe

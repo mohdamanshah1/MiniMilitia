@@ -1,0 +1,14 @@
+C:\Users\Aman\Documents\MiniMilitiaController\bin\Release\net10.0-windows\MiniMilitiaController.exe
+C:\Users\Aman\Documents\MiniMilitiaController\bin\Release\net10.0-windows\MiniMilitiaController.deps.json
+C:\Users\Aman\Documents\MiniMilitiaController\bin\Release\net10.0-windows\MiniMilitiaController.runtimeconfig.json
+C:\Users\Aman\Documents\MiniMilitiaController\bin\Release\net10.0-windows\MiniMilitiaController.dll
+C:\Users\Aman\Documents\MiniMilitiaController\bin\Release\net10.0-windows\MiniMilitiaController.pdb
+C:\Users\Aman\Documents\MiniMilitiaController\obj\Release\net10.0-windows\MiniMilitiaController.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\Aman\Documents\MiniMilitiaController\obj\Release\net10.0-windows\MiniMilitiaController.AssemblyInfoInputs.cache
+C:\Users\Aman\Documents\MiniMilitiaController\obj\Release\net10.0-windows\MiniMilitiaController.AssemblyInfo.cs
+C:\Users\Aman\Documents\MiniMilitiaController\obj\Release\net10.0-windows\MiniMilitiaController.csproj.CoreCompileInputs.cache
+C:\Users\Aman\Documents\MiniMilitiaController\obj\Release\net10.0-windows\MiniMilitiaController.dll
+C:\Users\Aman\Documents\MiniMilitiaController\obj\Release\net10.0-windows\refint\MiniMilitiaController.dll
+C:\Users\Aman\Documents\MiniMilitiaController\obj\Release\net10.0-windows\MiniMilitiaController.pdb
+C:\Users\Aman\Documents\MiniMilitiaController\obj\Release\net10.0-windows\MiniMilitiaController.genruntimeconfig.cache
+C:\Users\Aman\Documents\MiniMilitiaController\obj\Release\net10.0-windows\ref\MiniMilitiaController.dll
