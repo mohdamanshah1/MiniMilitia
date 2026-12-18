@@ -30,7 +30,7 @@ internal sealed class MainForm : Form
     private CancellationTokenSource? cancellation;
     private Task? connectionTask;
     private int calibration;
-    private bool originSaveFailed, startAfterMark;
+    private bool originSaveFailed;
     private bool closing;
 
     public MainForm(string? directory, string? monitorFile = null)
@@ -97,22 +97,9 @@ internal sealed class MainForm : Form
         sidebar.Controls.Add(Label("Match control", 15, TextColor, true), 0, 0);
         status = Label("Phone disconnected", 10, Muted);
         sidebar.Controls.Add(status, 0, 1);
-        start = CreateButton("Start bot", true);
+        start = CreateButton("Start bot  (F8)", true);
         start.Enabled = false;
-        start.Click += (_, _) =>
-        {
-            var state = runtime.State;
-            if (state.Armed)
-                runtime.StopBot();
-            else if (state.Controls.AimOrigin is null)
-            {
-                calibration = 3;
-                startAfterMark = true;
-            }
-            else
-                runtime.StartBot();
-            RefreshUI();
-        };
+        start.Click += (_, _) => ToggleBot();
         sidebar.Controls.Add(start, 0, 2);
         connect = CreateButton("Connect phone");
         connect.Click += (_, _) => StartConnection();
@@ -122,17 +109,20 @@ internal sealed class MainForm : Form
         team = CreateTeamSelector();
         team.SelectedIndexChanged += (_, _) =>
         {
-            runtime.UpdateTeam(team.SelectedItem is TeamColor color ? color : null);
+            if (team.SelectedIndex == 0)
+                runtime.SetTeamMode(true, null);
+            else
+                runtime.SetTeamMode(false, team.SelectedItem is TeamColor color ? color : null);
         };
         sidebar.Controls.Add(team, 0, 5);
-        sidebar.Controls.Add(Label("Control alignment", 12, TextColor, true), 0, 7);
+        sidebar.Controls.Add(Label("Fine-tuning (only if needed)", 11, TextColor, true), 0, 7);
         move = CalibrationButton("Movement stick", 1);
         fire = CalibrationButton("Aim / fire stick", 2);
-        origin = CalibrationButton("Mark your player", 3);
+        origin = CalibrationButton("Mark player & start", 3);
         sidebar.Controls.Add(move, 0, 8);
         sidebar.Controls.Add(fire, 0, 9);
         sidebar.Controls.Add(origin, 0, 10);
-        instruction = Label("Mark your player in the preview.", 9, Muted);
+        instruction = Label("", 9, Muted);
         instruction.Padding = new Padding(0, 6, 0, 0);
         sidebar.Controls.Add(instruction, 0, 11);
 
@@ -143,7 +133,11 @@ internal sealed class MainForm : Form
         layout.Controls.Add(connection, 0, 2);
         layout.Controls.Add(metrics, 1, 2);
 
-        refresh.Tick += (_, _) => RefreshUI();
+        refresh.Tick += (_, _) =>
+        {
+            ReconnectIfNeeded();
+            RefreshUI();
+        };
         Shown += (_, _) =>
         {
             refresh.Start();
@@ -160,7 +154,6 @@ internal sealed class MainForm : Form
         if (keyData == Keys.Escape)
         {
             calibration = 0;
-            startAfterMark = false;
             runtime.StopBot();
             RefreshUI();
             return true;
@@ -168,10 +161,73 @@ internal sealed class MainForm : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
+    // F8 starts/stops the bot from any window (for example while the scrcpy window is in front).
+    private const int HotkeyId = 0x4D4D;
+    private bool hotkeyRegistered;
+
+    [DllImport("user32.dll")]
+    private static extern bool RegisterHotKey(nint hWnd, int id, uint modifiers, uint key);
+
+    [DllImport("user32.dll")]
+    private static extern bool UnregisterHotKey(nint hWnd, int id);
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        hotkeyRegistered = RegisterHotKey(Handle, HotkeyId, 0x4000 /* no repeat */, (uint)Keys.F8);
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        if (hotkeyRegistered)
+            UnregisterHotKey(Handle, HotkeyId);
+        base.OnHandleDestroyed(e);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x0312 && m.WParam == HotkeyId)
+        {
+            ToggleBot();
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    private void ToggleBot()
+    {
+        if (closing)
+            return;
+        BotState state = runtime.State;
+        calibration = 0;
+        if (state.Armed || state.Starting)
+        {
+            runtime.StopBot();
+            System.Media.SystemSounds.Beep.Play();
+        }
+        else if (state.Connected)
+        {
+            runtime.StartBot();
+            System.Media.SystemSounds.Asterisk.Play();
+        }
+        RefreshUI();
+    }
+
+    private long lastConnectAttempt;
+
+    private void ReconnectIfNeeded()
+    {
+        if (closing || connectionTask is not { IsCompleted: true } || runtime.State.Connected ||
+            !Program.IsScrcpyDirectory(directory) || Environment.TickCount64 - lastConnectAttempt < 4000)
+            return;
+        StartConnection();
+    }
+
     private void StartConnection()
     {
         if (connectionTask is { IsCompleted: false })
             return;
+        lastConnectAttempt = Environment.TickCount64;
         if (!Program.IsScrcpyDirectory(directory))
         {
             using FolderBrowserDialog select = new()
@@ -225,7 +281,6 @@ internal sealed class MainForm : Form
         {
             runtime.StopBot();
             calibration = point;
-            startAfterMark = false;
             RefreshUI();
         };
         return button;
@@ -235,39 +290,33 @@ internal sealed class MainForm : Form
     {
         if (calibration == 0 || video.Normalize(args.Location) is not { } local)
             return;
-        Controls current = runtime.State.Controls;
-        current = calibration switch
-        {
-            1 => current with { Move = local },
-            2 => current with { Fire = local },
-            _ => current with { AimOrigin = local }
-        };
-        runtime.UpdateControls(current, calibration == 3 ? video.ActiveMatchFrame : null);
         if (calibration == 3)
         {
+            runtime.StartWithMark(local, video.ActiveMatchFrame);
             originSaveFailed = !AimOriginSettings.Save(local);
-            if (startAfterMark)
-                runtime.StartBot();
+        }
+        else
+        {
+            Controls current = runtime.State.Controls;
+            runtime.UpdateControls(calibration == 1 ? current with { Move = local } : current with { Fire = local });
         }
         calibration = 0;
-        startAfterMark = false;
         RefreshUI();
     }
 
     private void RefreshUI()
     {
-        var state = runtime.State;
+        BotState state = runtime.State;
         BotPreview? preview = runtime.Preview;
         bool pending = connectionTask is { IsCompleted: false };
         bool ready = state.Connected && preview is not null;
+        bool running = state.Armed || state.Starting;
         status.Text = !pending && !state.Connected && directory is null
-            ? "Open scrcpy, then connect your phone." : state.Status;
+            ? "Choose the scrcpy 4.1 folder with Connect phone." : state.Status;
 
-        start.Enabled = ready && !closing && (state.Armed || calibration == 0);
-        start.Text = state.Armed ? "Stop bot  (Esc)" :
-            state.Controls.AimOrigin.HasValue ? "Start bot" :
-            startAfterMark ? "Click your player in the preview" : "Mark player & start";
-        start.BackColor = state.Armed ? Color.FromArgb(245, 112, 105) : Accent;
+        start.Enabled = ready && !closing && (running || calibration == 0);
+        start.Text = state.Armed ? "Stop bot  (F8)" : state.Starting ? "Cancel  (F8)" : "Start bot  (F8)";
+        start.BackColor = running ? Color.FromArgb(245, 112, 105) : Accent;
         connect.Enabled = !pending && !closing;
         connect.Text = state.Connected ? "Phone connected" : pending ? "Connecting…" : "Connect phone";
         move.Enabled = fire.Enabled = ready && !state.Armed;
@@ -278,16 +327,18 @@ internal sealed class MainForm : Form
         metrics.Text = preview is null ? "— FPS  ·  Boost —" : preview.View.InMatch || preview.View.Respawning
             ? $"{preview.Fps:0} FPS  ·  Boost {preview.View.Fuel:P0}  ·  {preview.Touches} touches"
             : $"{preview.Fps:0} FPS  ·  Boost —";
+        string teamText = state.Team is { } team ? team.ToString() : "none (free-for-all)";
         instruction.Text = calibration switch
         {
             1 => "Click the center of the movement stick in the preview.",
             2 => "Click the center of the aim / fire stick in the preview.",
-            3 when startAfterMark => "Click your position in the preview to start the bot.",
-            3 => "Click the center of your player in the phone preview.",
-            _ when !state.Controls.AimOrigin.HasValue => "Mark your player to initialize tracking.",
-            _ when originSaveFailed => "Aim origin set for this session.",
-            _ when preview?.View.PlayerTracked == true => "The crosshair follows your tracked player.",
-            _ => "The crosshair uses your mark while your player is obscured."
+            3 => "Click your own soldier in the preview. The bot starts right away.",
+            _ when !state.Connected => "Plug in the phone with USB debugging on. The bot reconnects by itself.",
+            _ when state.Armed => $"Your team: {teamText}{(state.AutoTeam ? " (auto-detected)" : "")}. " +
+                "The cyan ring is you, the coloured ring is the enemy. F8 or Esc stops.",
+            _ when state.Starting => "Looking for your soldier. Keep a match open on the phone.",
+            _ when !hotkeyRegistered => "Open a match, then click Start bot. (F8 is used by another app.)",
+            _ => "Open a match on the phone, then click Start bot or press F8 from any window."
         };
         video.SetPreview(preview, state.Controls, calibration != 0 || state.Armed, calibration != 0);
     }
@@ -314,6 +365,7 @@ internal sealed class MainForm : Form
             ItemHeight = 24,
             AccessibleName = "My team"
         };
+        selector.Items.Add("Auto-detect (recommended)");
         selector.Items.Add("Free-for-all");
         foreach (TeamColor color in Enum.GetValues<TeamColor>())
             selector.Items.Add(color);

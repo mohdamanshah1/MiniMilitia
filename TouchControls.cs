@@ -14,8 +14,10 @@ internal sealed class TouchControls(NetworkStream stream)
     public void Move(Vector2 center, Vector2? direction, int width, int height)
         => Set(movement, center, direction, .092f, width, height);
 
+    // The finger goes well past the knob's 19 px reach: touch points are whole pixels, and a longer
+    // reach turns each pixel into a smaller angle step (81 px: about 0.7 degrees per pixel).
     public void Shoot(Vector2 center, Vector2? direction, int width, int height)
-        => Set(shooting, center, direction, .152f, width, height);
+        => Set(shooting, center, direction, .22f, width, height);
 
     public void Reload(Vector2 center, bool press, int width, int height)
     {
@@ -48,7 +50,7 @@ internal sealed class TouchControls(NetworkStream stream)
         Point position = new(
             Math.Clamp((int)MathF.Round(center.X * width + offset.X), 0, width - 1),
             Math.Clamp((int)MathF.Round(center.Y * height + offset.Y), 0, height - 1));
-        if (Math.Abs(finger.Point.X - position.X) + Math.Abs(finger.Point.Y - position.Y) >= 2)
+        if (finger.Point != position)
         {
             finger.Point = position;
             Send(finger, 2);
@@ -64,7 +66,7 @@ internal sealed class TouchControls(NetworkStream stream)
 
         finger.Width = width;
         finger.Height = height;
-        finger.Point = new Point((int)(center.X * width), (int)(center.Y * height));
+        finger.Point = new Point((int)MathF.Round(center.X * width), (int)MathF.Round(center.Y * height));
         finger.Down = true;
         Send(finger, 0);
     }

@@ -12,8 +12,10 @@ internal sealed class CombatPilot
     private bool recharging, wantsFire;
     private long lastAmmoProgress, resumeFireAt;
     private ulong? lastMagazineSignature;
+    private const double FireGraceSeconds = .25;
     private Vector2 previousOpponent, lead, aim = Vector2.UnitX, cue;
-    private bool hadOpponent, hadTrackedPlayer;
+    private bool hadOpponent, hadMeasurement, hadTrackedPlayer;
+    private long lastClear;
     private Vector2 previousOrigin;
     private int targetId, stationaryWindows;
     private float travel, facing = 1, patrolDirection;
@@ -27,7 +29,8 @@ internal sealed class CombatPilot
         lastMagazineSignature = null;
         previousOpponent = lead = Vector2.Zero;
         aim = Vector2.UnitX;
-        hadOpponent = hadTrackedPlayer = false;
+        hadOpponent = hadMeasurement = hadTrackedPlayer = false;
+        lastClear = 0;
         previousOrigin = Vector2.Zero;
         targetId = stationaryWindows = 0;
         travel = patrolDirection = 0;
@@ -55,7 +58,8 @@ internal sealed class CombatPilot
             targetId = nextId;
             lastCue = 0;
             lead = Vector2.Zero;
-            hadOpponent = false;
+            hadOpponent = hadMeasurement = false;
+            lastClear = 0;
             wantsFire = false;
         }
 
@@ -66,6 +70,12 @@ internal sealed class CombatPilot
         }
 
         bool clearTarget = view.Opponent is { Visible: true };
+        if (clearTarget)
+            lastClear = now;
+        // A target that drops out of detection for a frame or two is still there: keep shooting at
+        // where it is heading instead of lifting the finger (which stops automatic fire).
+        double sinceClear = lastClear == 0 ? double.PositiveInfinity : Stopwatch.GetElapsedTime(lastClear, now).TotalSeconds;
+        bool holdingFire = !clearTarget && view.Opponent is { TrackId: > 0 } && sinceClear < FireGraceSeconds;
         bool hasDirection = lastCue != 0 && Stopwatch.GetElapsedTime(lastCue, now).TotalMilliseconds <= 520;
         Vector2 delta = hasDirection ? cue - origin : new Vector2(facing * frame.Width / 3f, 0);
 
@@ -167,32 +177,38 @@ internal sealed class CombatPilot
             move = Vector2.Zero;
 
         Vector2? fire = null;
-        if (clearTarget)
+        if (clearTarget || holdingFire)
         {
-            if (hadOpponent)
+            if (clearTarget && hadMeasurement)
             {
                 Vector2 measured = (cue - previousOpponent - view.CameraShift) / dt;
                 if (measured.Length() < frame.Width * 1.55f)
                     lead = Vector2.Lerp(lead, measured, .28f);
             }
 
-            Vector2 point = cue + lead * .060f;
-            Vector2 ray = point - origin;
+            // Aim from the shoulder, which the aim line passes through. Without an aim line,
+            // the shoulder is about 8 px above the body centre.
+            Vector2 gun = view.Gun is { } pivot ? Pixels(pivot, frame) : origin - new Vector2(0, 8 * frame.Width / 800f);
+            float leadTime = .060f + (holdingFire ? (float)sinceClear : 0);
+            Vector2 point = cue + lead * leadTime;
+            Vector2 ray = point - gun;
             if (ray.LengthSquared() > 16)
             {
                 Vector2 heading = Vector2.Normalize(ray);
                 aim = !hadOpponent || Vector2.Dot(aim, heading) < .12f ? heading :
-                    Vector2.Normalize(Vector2.Lerp(aim, heading, .33f));
+                    Vector2.Normalize(Vector2.Lerp(aim, heading, .5f));
             }
             else if (!hadOpponent)
                 aim = new Vector2(facing, 0);
             fire = aim;
 
-            previousOpponent = cue;
+            if (clearTarget)
+                previousOpponent = cue;
         }
         else
             lead = Vector2.Zero;
-        hadOpponent = clearTarget;
+        hadOpponent = clearTarget || holdingFire;
+        hadMeasurement = clearTarget;
 
         if (view.EmptyMagazine && now >= nextReload)
         {
