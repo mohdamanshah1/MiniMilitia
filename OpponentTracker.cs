@@ -9,9 +9,13 @@ internal readonly record struct OpponentObservation(Vector2 Position, TeamColor?
 internal sealed class OpponentTracker
 {
     public const float MinimumSeparation = .016f;
-    private const float AcquireDistance = .40f;
-    private const float ReleaseDistance = .45f;
+    // Fractions of the viewport width. Enemies are recognised by their red name tags, which are
+    // reliable anywhere on screen, and most guns reach across it.
+    private const float AcquireDistance = .80f;
+    private const float ReleaseDistance = .85f;
+    private const double SwitchAfterSeconds = .12;   // lost this long + another enemy in view = switch
     private const double LostGraceSeconds = .45;
+    private const double HostileGraceSeconds = 1.0;
     private readonly List<Track> tracks = new(16);
     private readonly List<Association> associations = new(64);
     private readonly List<Detection> detections = new(24);
@@ -82,8 +86,11 @@ internal sealed class OpponentTracker
             }
         }
 
+        // Enemies always carry a red name tag. A lock that has not been confirmed by one for a
+        // second is a window, rock or teammate the image matcher latched onto: drop it.
         if (locked is { } existing &&
             (existing.Friendly || Stopwatch.GetElapsedTime(existing.LastSeen, now).TotalSeconds >= LostGraceSeconds ||
+             Stopwatch.GetElapsedTime(existing.LastHostile, now).TotalSeconds >= HostileGraceSeconds ||
              (existing.Seen &&
                 Distance(existing.Position, origin, aspect) > ReleaseDistance * viewportWidth)))
         {
@@ -95,12 +102,17 @@ internal sealed class OpponentTracker
         tracks.RemoveAll(track => !ReferenceEquals(track, locked) &&
             Stopwatch.GetElapsedTime(track.LastSeen, now).TotalSeconds > .18);
 
-        if (locked is null)
+        // A lock that dropped out of sight gives way at once to an enemy that is in plain view.
+        bool lockLost = locked is { Seen: false } stale &&
+            Stopwatch.GetElapsedTime(stale.LastSeen, now).TotalSeconds >= SwitchAfterSeconds;
+        if (locked is null || lockLost)
         {
+            Track? previous = locked;
             float nearest = AcquireDistance * viewportWidth;
             foreach (Track track in tracks)
             {
-                if (track.Friendly || !track.Seen || track.Frames < 3 || (track.MovingFrames < 2 && track.StrongPoseFrames < 4))
+                if (ReferenceEquals(track, previous) || track.Friendly || !track.HostileName || !track.Seen ||
+                    track.Frames < 3 || (track.MovingFrames < 2 && track.StrongPoseFrames < 3))
                     continue;
 
                 float distance = Distance(track.Position, origin, aspect);
@@ -110,6 +122,8 @@ internal sealed class OpponentTracker
                     locked = track;
                 }
             }
+            if (!ReferenceEquals(locked, previous))
+                template.Clear();
         }
 
         if (locked is not { } target)
@@ -134,14 +148,18 @@ internal sealed class OpponentTracker
             for (int i = 0; i < detections.Count; i++)
             {
                 Detection detection = detections[i];
+                // Name tag to name tag is a sure match: a wider radius (fast jetpack moves) and no
+                // outfit-colour check (the colour under the chest point changes as they turn).
+                bool tagToTag = track.HostileName && detection.Observation.HostileName;
                 float error = Distance(track.Predicted, detection.Observation.Position, aspect);
                 bool conflicts = track.Team is { } oldTeam && detection.Observation.Team is { } newTeam &&
                     oldTeam != newTeam;
-                if (error > radius || (conflicts && (!detection.Observation.Friendly || error > .020f)))
+                if (error > (tagToTag ? Math.Max(radius, .075f) : radius) ||
+                    (conflicts && (!detection.Observation.Friendly || error > .020f)))
                     continue;
 
                 float color = track.Outfit.Distance(detection.Outfit);
-                if (ReferenceEquals(track, locked) && !detection.Observation.Friendly &&
+                if (!tagToTag && ReferenceEquals(track, locked) && !detection.Observation.Friendly &&
                     (color > .40f || (error > .024f && color > .25f)))
                     continue;
 
@@ -177,6 +195,7 @@ internal sealed class OpponentTracker
             {
                 track.HostileName = true;
                 track.Friendly = false;
+                track.LastHostile = now;
             }
             else if (detection.Observation.Friendly)
             {
@@ -252,6 +271,7 @@ internal sealed class OpponentTracker
         public TeamColor? Team { get; set; } = observation.Team;
         public bool Friendly { get; set; } = observation.Friendly;
         public bool HostileName { get; set; } = observation.HostileName;
+        public long LastHostile { get; set; } = observation.HostileName ? now : 0;
         public Vector2 Position { get; set; } = observation.Position;
         public Vector2 Predicted { get; set; } = observation.Position;
         public Vector2 Velocity { get; set; }

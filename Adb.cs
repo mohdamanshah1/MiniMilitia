@@ -11,6 +11,28 @@ internal static class Adb
     private const int ServerPort = 5037;
     private const string ClassicPackage = "com.appsomniacs.mmc";
 
+    /// <summary>Starts the ADB server with the adb.exe that ships with scrcpy if none is running yet.</summary>
+    public static async Task EnsureServerAsync(string scrcpyDirectory, CancellationToken token)
+    {
+        try
+        {
+            using TcpClient probe = await ConnectAsync(ServerPort, token);
+            return;
+        }
+        catch (SocketException) { }
+
+        string adb = Path.Combine(scrcpyDirectory, "adb.exe");
+        if (!File.Exists(adb))
+            return;
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(adb, "start-server")
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false
+        });
+        if (process is not null)
+            await process.WaitForExitAsync(token);
+    }
+
     public static async Task<string> FindPhoneAsync(CancellationToken token)
     {
         string devices = await HostQueryAsync("host:devices", token);

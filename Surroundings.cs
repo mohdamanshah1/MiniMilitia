@@ -61,9 +61,10 @@ internal readonly record struct Surroundings(RouteReading Here, RouteReading Lef
 
     private static bool GasTint(byte[] bgr, int index)
     {
+        // Gas clouds are a strong yellow-green (about RGB 102,160,56). Jungle foliage and bushes
+        // (about 154,177,129) are much paler, so they must not count as gas.
         int blue = bgr[index], green = bgr[index + 1], red = bgr[index + 2];
-        return green >= 91 && green - red >= 23 && green - blue >= 25 &&
-            (green - red) + (green - blue) >= 68;
+        return green >= 110 && green - red >= 36 && green - blue >= 62;
     }
 
     private static int Luma(byte[] bgr, int index) => (bgr[index] + 2 * bgr[index + 1] + bgr[index + 2]) / 4;
